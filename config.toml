@@ -1,0 +1,48 @@
+# Business rules and parameters for clean.py. Change values here, not in the code.
+
+raw_dir = "data/raw"
+database = "data/nordvet.duckdb"
+
+# Local time used for weekday, hour and weekend.
+# Swedish clinics use Europe/Stockholm, which has the same offset, so the result is identical.
+timezone = "Europe/Copenhagen"
+weekend_days = [5, 6]   # 0 = Monday ... 5 = Saturday, 6 = Sunday
+
+valid_statuses = ["booked", "completed", "cancelled", "no_show"]
+
+# A row missing any of these goes to quarantine.
+# The API has no end time: end = scheduled_at + duration_minutes. The API calls patient_id "patient_ref".
+required_fields = ["id", "clinic_id", "patient_ref", "scheduled_at", "duration_minutes", "status"]
+
+# Two appointments with the same values in all these fields are duplicates.
+duplicate_key = ["clinic_id", "scheduled_at", "service", "patient_ref"]
+
+[cost]
+# ASSUMPTION: a relative index, NOT real money, until Nordvet gives real prices.
+cost_per_minute = 1.0
+weekend_multiplier = 1.5
+
+[report]
+no_show_limit = 0.10          # a clinic is "over the limit" above this no-show rate (review day)
+min_appointments = 5          # clinics with fewer attended + no-show appointments that day get no rate
+worst_clinics_listed = 5      # "Over the limit" line
+followup_lines = 10           # clinic lines in the follow-up section before "and N more"
+trend_days = 90
+rolling_days = 7
+cost_window_days = 28           # cost hot spots: trailing window ending at the review date (and the one before)
+hot_spot_index = 1.5            # hot spot: cost index at least this (1.0 = network average cost per appointment) ...
+hot_spot_min_appointments = 100 # ... and at least this many appointments in the window
+change_min_appointments = 100   # "change vs own" only when both windows have at least this many appointments
+cost_clinics_listed = 5         # "Where cost is highest relative to size"
+cost_note = "Estimated cost = no-show minutes x cost per minute (x weekend multiplier): a relative figure, not money, until Nordvet provides real prices. Index 2.0 = twice its fair share of no-show cost."
+
+[validation]
+quarantine_fail_rate = 0.05   # fail (publish nothing) if more of today's fetched rows than this are quarantined
+silent_clinic_days = 3        # warn if an active clinic has had no updates for this many days
+duplicate_conflict_warn = 10  # warn if more duplicate conflicts than this appear in one fetch
+
+[delivery]
+max_data_age_hours = 12       # older data than this counts as stale: Mette gets a notice, IT an alert
+from = "nordvet-reports@example.com"
+mette = "mette@example.com"
+it = "it-alerts@example.com"

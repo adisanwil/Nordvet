@@ -1,0 +1,6 @@
+requests>=2.31
+pandas
+matplotlib
+python-dotenv
+duckdb
+pytest
