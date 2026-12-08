@@ -77,19 +77,15 @@ def merge(state, batch, previous_fetch):
       first_seen_at       first fetch of the current version
       status_since        first fetch with the current status
       first_cancelled_at  updated_at of the first version that was cancelled (fallback for missing cancelled_at)
-      first_review_at     first fetch where it was booked and had ended before the fetch before
     """
     fetched_at = batch["_extracted_at"].max()
     batch = batch.assign(
         first_seen_at=fetched_at,
         status_since=fetched_at,
         first_cancelled_at=batch["updated_at"].where(batch["status"] == "cancelled"),
-        first_review_at=pd.Series(fetched_at, index=batch.index).where(
-            (batch["status"] == "booked") & (batch["end_at"] < previous_fetch)),
     )
     rows = batch if state is None else pd.concat([state, batch], ignore_index=True)
     rows["first_cancelled_at"] = rows.groupby("_key")["first_cancelled_at"].transform("min")
-    rows["first_review_at"] = rows.groupby("_key")["first_review_at"].transform("min")
     rows["first_seen_at"] = rows.groupby(["_key", "updated_at"], dropna=False)["first_seen_at"].transform("min")
     rows["status_since"] = rows.groupby(["_key", "status"], dropna=False)["status_since"].transform("min")
     return (rows.sort_values(["_key", "updated_at", "_extracted_at"], na_position="first")
@@ -153,10 +149,9 @@ def apply_rules(state, clinics, processed, cfg=CONFIG):
     # --- 4. Status logic ---
     df = df.copy()
     booked = df["status"] == "booked"
-    needs_review = booked & (df["end_at"] < previous)  # clinic had a full fetch cycle to update it
-    pending = booked & ~needs_review & (df["end_at"] < current)
+    not_updated = booked & (df["end_at"] < previous)  # clinic had a full fetch cycle to mark it completed
+    pending = booked & ~not_updated & (df["end_at"] < current)
     df["status_note"] = pd.Series(pd.NA, index=df.index, dtype="string")
-    df.loc[needs_review, "status_note"] = "needs_status_review"
     df.loc[pending, "status_note"] = "pending_update"
 
     df["cancelled_at"] = df["cancelled_at"].fillna(df["first_cancelled_at"])
@@ -164,10 +159,8 @@ def apply_rules(state, clinics, processed, cfg=CONFIG):
     df.loc[df["status"] == "no_show", "no_show_source"] = "status"
     df.loc[(df["status"] == "cancelled") & (df["cancelled_at"] > df["scheduled_at"]),
            "no_show_source"] = "cancelled_after_start"
+    df.loc[not_updated, "no_show_source"] = "booked_not_updated"
     df["is_no_show"] = df["no_show_source"].notna()
-
-    review_flags = (df[needs_review].assign(type="needs_status_review")
-                    .rename(columns={"first_review_at": "first_flagged_at"}))
 
     # --- 5. Local time and cost (cost only for no-shows) ---
     local = df["scheduled_at"].dt.tz_convert(cfg["timezone"])
@@ -179,7 +172,8 @@ def apply_rules(state, clinics, processed, cfg=CONFIG):
     df["est_cost"] = (df["duration_minutes"] * cost["cost_per_minute"] * multiplier).where(df["is_no_show"])
     counts["final"] = len(df)
 
-    flags = (pd.concat([*conflicts, review_flags])[["type", "id", "clinic_id", "first_flagged_at"]]
+    columns = ["type", "id", "clinic_id", "first_flagged_at"]
+    flags = (pd.concat([pd.DataFrame(columns=columns), *conflicts])[columns]
              .rename(columns={"id": "appointment_id"}))
     tables = {
         "appointments_clean": df.drop(columns="_key").sort_values("id"),

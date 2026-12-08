@@ -96,18 +96,19 @@ def test_other_combination_keeps_all_and_flags_conflict():
 
 # --- Step 4: status logic ---
 
-def test_booked_ended_before_previous_fetch_needs_review():
+def test_booked_ended_before_previous_fetch_is_no_show():
     old = appt("a", status="booked", start="2026-11-09T10:00+01:00")
     t = run({**old, "_extracted_at": FETCH_1}, old)
-    assert row(t, "a")["status_note"] == "needs_status_review"
-    assert flags(t) == {"a": "needs_status_review"}
-    assert t["flags"]["first_flagged_at"][0] == pd.Timestamp(FETCH_2)  # first fetch with a full cycle behind it
+    assert row(t, "a")["no_show_source"] == "booked_not_updated"
+    assert row(t, "a")["est_cost"] > 0
+    assert flags(t) == {}
 
 
 def test_booked_ended_between_fetches_is_pending_without_flag():
     t = run(appt("other", start="2026-11-01T10:00+01:00", fetched=FETCH_1),
             appt("a", status="booked", start="2026-11-10T12:00+01:00"))
     assert row(t, "a")["status_note"] == "pending_update"
+    assert not row(t, "a")["is_no_show"]
     assert flags(t) == {}
 
 
@@ -187,8 +188,7 @@ def test_incremental_equals_full_rebuild():
         pd.testing.assert_frame_equal(incremental[name], full[name], obj=name)
 
     # And the scenario really exercised the rules.
-    flagged = full["main.flags"].set_index("appointment_id")
-    assert flagged.loc["a", "first_flagged_at"] == pd.Timestamp(FETCH_2)
+    assert full["main.appointments_clean"].set_index("id").loc["a", "no_show_source"] == "booked_not_updated"
     assert set(full["main.appointments_removed"]["reason"]) == {
         "deleted_in_source", "inactive_clinic", "duplicate_both_completed"}
     assert len(full["main.appointments_quarantine"]) == 2

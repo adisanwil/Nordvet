@@ -20,7 +20,6 @@ cd your/path/to/Nordvet
 python -m venv .venv #
 .venv\Scripts\python.exe -m pip install -r requirements.txt
 
- # then fill in your client ID and secret
 .venv\Scripts\python.exe run_daily.py
 .venv\Scripts\python.exe -m pytest
 ```
@@ -45,7 +44,7 @@ I investigated the data in a Jupyter notebook (kept locally, not in the repo). I
 
 * Duplicates and multiple versions: The same appointment can appear several times as its status changes, and some bookings are duplicated for the same clinic, time, service and patient. I keep the latest version, and keep the completed one when a cancelled or no-show copy exists.
 * What counts as a no-show. Some bookings are cancelled after the appointment time. I treat these as presumed no-shows and label them as an assumption to confirm with Nordvet.
-* Status timing: I set a deadline of changing passed appointment's status. If booked is not changed to "completed", "no_show" or "cancelled", I alert Mette to check up with the clinics as we can miss no-shows. 
+* Status timing: a clinic has one full fetch cycle to update a passed appointment. If it is still "booked" by the next fetch, it counts as a no-show (presumed, `no_show_source = booked_not_updated`). The follow-up list for Mette now only holds patients double-booked at two clinics at once.
 * A closed clinic. One clinic's last appointment was in October, so I exclude it from the reporting and list it as excluded. This is aligned with the information given; 38 clinics.
 * An outlier patient. One patient has about 70 bookings. I excluded them from the no-show figures and flagged it as an open item. I had no time to decide this. 
 * Overlapping bookings. I noticed overlaps but chose not to dig into them in this slice due to time constraints.
@@ -73,8 +72,8 @@ I investigated the data in a Jupyter notebook (kept locally, not in the repo). I
 ## Left out on purpose
 
 - **Real-time updates.** See the first decision above.
-- **Empty slots.** They need vet schedules or opening hours, and the API data I have does not show them. Also, focus was on no-show.
-- **Overlapping bookings and per-vet analysis.** I focused on no-shows.
+- **Empty slots.** As Karin mentioned, every open slot where they do not have patients is a loss in cost. We should also account for all empty slots per clinic. This would be of interest to include if extending the demo. 
+- **Overlapping bookings and per-vet analysis.** Overlapping bookings were hard to classify; some might be on purpose. I focused on no-shows, but I would have brought it up to the client for decision.
 - **A dashboard.** Email is the push Mette asked for. If she already uses Power BI, it can sit on the same report tables later.
 - **Cloud deployment.** Described below, not built.
 
@@ -83,7 +82,7 @@ I investigated the data in a Jupyter notebook (kept locally, not in the repo). I
 Nordvet is on Microsoft 365 and Azure. I do not know what is already deployed, so the storage choice is an assumption to confirm with Emil. 
 
 - **Pipeline:** a daily timer-triggered Azure Function at about 04:00 UTC. The Function needs no image maintenance, and its schedule is an app setting.
-- **Storage:** Azure SQL or Parquet files in Blob Storage, behind one small storage interface so the destination can change without touching the rules. Raw files and the watermark must live there, since the function's disk is not persistent.
+- **Storage:** Azure SQL in Blob Storage. Store raw files and the watermark for historical data.
 - **Delivery:** a Logic App on its own schedule (07:30 Copenhagen time) that reads today's digest and sends it from a shared mailbox.
 - **Alerts:** a failure alert, a freshness check at about 06:00 that catches a job that never started, and the "data not updated" notice so old numbers are never shown as new. A Logic App failure branch must end with Terminate (Failed), otherwise the failure is reported as a success.
 - **Hand-over:** a short runbook for Emil (where failures show up and how to rerun), infrastructure as code, secrets in Key Vault, and alerts to a shared mailbox.

@@ -53,17 +53,14 @@ def daily_clinic(clean, cfg):
     return out
 
 
-def followups(clean, flags, labels, now):
-    """Things a clinic should fix: statuses not updated, and future bookings of the same patient at two
-    clinics at once. Vet double-bookings are left out until that data issue is resolved."""
-    stale = flags[flags["type"] == "needs_status_review"]
+def followups(clean, labels, now):
+    """Things a clinic should fix: future bookings of the same patient at two clinics at once.
+    Vet double-bookings are left out until that data issue is resolved."""
     s = clean[(clean["status"] == "booked") & (clean["scheduled_at"] > now)].sort_values(["patient_ref", "scheduled_at"])
     prev = s.shift()
     clash = (s["patient_ref"] == prev["patient_ref"]) & (s["scheduled_at"] < prev["end_at"]) & (s["clinic_id"] != prev["clinic_id"])
-    out = pd.concat([
-        pd.DataFrame({"clinic_id": stale["clinic_id"], "type": "status not updated", "appointment_id": stale["appointment_id"]}),
-        pd.DataFrame({"clinic_id": s.loc[clash, "clinic_id"], "type": "two clinics at once", "appointment_id": s.loc[clash, "id"]}),
-    ], ignore_index=True)
+    out = pd.DataFrame({"clinic_id": s.loc[clash, "clinic_id"], "type": "two clinics at once",
+                        "appointment_id": s.loc[clash, "id"]}).reset_index(drop=True)
     out.insert(1, "clinic_label", out["clinic_id"].map(labels))
     return out
 
@@ -152,10 +149,10 @@ def trend_chart(daily, rolling, limit):
 def build(tables, clinics, now, cfg):
     """Report tables plus today's digest row (None on Sundays)."""
     rcfg = cfg["report"]
-    clean, flags = tables["appointments_clean"], tables["flags"]
+    clean = tables["appointments_clean"]
     labels = clinic_labels(clinics)
     days = daily_clinic(clean, cfg)
-    follow = followups(clean, flags, labels, now)
+    follow = followups(clean, labels, now)
     out = {"report.daily_clinic": days, "report.followups": follow}
 
     today = now.tz_convert(cfg["timezone"]).date()
@@ -269,14 +266,11 @@ def _html(as_of, review, day_rate, over, labels, follow, alts, costs, hotspots, 
 <p style="margin:8px 0"><b>Over the limit:</b> {worst or "none"}{" ..." if len(over) > rcfg["worst_clinics_listed"] else ""}</p>
 <h2 {h2}>Please follow up with these clinics</h2>
 {"<ul style='margin:0;padding-left:20px'>" + "".join(follow_lines) + "</ul>" if follow_lines else "<p>Nothing to follow up.</p>"}
-<p style="font-size:12px;color:{INK_2}">Status not updated: the visit is over but still marked booked.
-Two clinics at once: the same patient is booked at two clinics at the same time.</p>
+<p style="font-size:12px;color:{INK_2}">Two clinics at once: the same patient is booked at two clinics at the same time.</p>
 {country_charts}
 <p style="font-size:12px;color:{INK_2}">Clinics sorted by no-show rate, highest first. Red names are over the {limit:.0%} limit.</p>
 <h2 {h2}>No-show rate, last {rcfg["trend_days"]} days</h2>
 <img src="cid:trend_chart" alt="Line chart of the daily no-show rate and its {rcfg["rolling_days"]}-day average" style="width:100%;max-width:640px">
-<h2 {h2}>What it costs (estimated cost)</h2>
-<table role="presentation"><tr>{cost_cells}</tr></table>
 <h3 style="font-size:14px;margin:16px 0 4px">Where cost is highest relative to size (last {rcfg["cost_window_days"]} days)</h3>
 <table style="border-collapse:collapse;font-size:13px">
 <tr><th {th}>Clinic</th><th {th}>Cost per appointment</th><th {th} colspan="2">Cost index</th><th {th}>Change vs own previous {rcfg["cost_window_days"]} days</th><th {th}>Driver</th></tr>
